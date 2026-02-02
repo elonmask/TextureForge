@@ -4,7 +4,7 @@
 
 #include "stb_image.h"
 #include "stb_image_write.h"
-#include "stb_image_resize.h"
+#include "stb_image_resize2.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -230,7 +230,8 @@ int main(int, char**)
 
                         unsigned char* resized_data = (unsigned char*)malloc(new_w * new_h * c);
                         
-                        stbir_resize_uint8_srgb(data, w, h, 0, resized_data, new_w, new_h, 0, c, -1, 0);
+                        // stbir_resize_uint8_srgb(const unsigned char *input_pixels, int input_w, int input_h, int input_stride_in_bytes, unsigned char *output_pixels, int output_w, int output_h, int output_stride_in_bytes, int num_channels, int alpha_channel, int flags);
+                        stbir_resize_uint8_linear(data, w, h, 0, resized_data, new_w, new_h, 0, (stbir_pixel_layout)c);
 
                         // Overwrite original file
                         int success = 0;
