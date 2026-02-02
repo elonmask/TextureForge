@@ -15,6 +15,9 @@
 #include <filesystem>
 #include <algorithm>
 #include <iostream>
+#include <thread>
+#include <future>
+#include <mutex>
 
 #define GL_SILENCE_DEPRECATION
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
@@ -28,6 +31,11 @@ struct TextureEntry {
     int height;
     int channels;
     bool selected;
+};
+
+struct ScanResult {
+    std::vector<TextureEntry> textures;
+    std::string message;
 };
 
 static void glfw_error_callback(int error, const char* description)
@@ -92,10 +100,22 @@ int main(int, char**)
     bool is_scanning = false;
     bool is_processing = false;
     
+    std::future<ScanResult> scan_future;
+    
     // Main loop
     while (!glfwWindowShouldClose(window))
     {
         glfwPollEvents();
+
+        // Handle Scan Future
+        if (is_scanning && scan_future.valid()) {
+            if (scan_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                ScanResult result = scan_future.get();
+                large_textures = std::move(result.textures);
+                status_message = result.message;
+                is_scanning = false;
+            }
+        }
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -111,39 +131,42 @@ int main(int, char**)
             ImGui::InputInt("Size Threshold (KB)", &size_threshold_kb);
             if (size_threshold_kb < 0) size_threshold_kb = 0;
 
-            if (ImGui::Button("Scan for Textures")) {
+            if (ImGui::Button("Scan for Textures") && !is_scanning) {
                 large_textures.clear();
                 status_message = "Scanning...";
                 is_scanning = true;
                 
-                // Perform scan (blocking for simplicity in this demo, could be threaded)
-                try {
-                    uintmax_t threshold_bytes = (uintmax_t)size_threshold_kb * 1024;
-                    if (fs::exists(root_dir) && fs::is_directory(root_dir)) {
-                        for (const auto& entry : fs::recursive_directory_iterator(root_dir)) {
-                            if (entry.is_regular_file()) {
-                                uintmax_t size = entry.file_size();
-                                if (size > threshold_bytes) {
-                                    std::string ext = entry.path().extension().string();
-                                    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                                    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") {
-                                        int w, h, c;
-                                        // Use stbi_info to check dimensions without loading full image
-                                        if (stbi_info(entry.path().string().c_str(), &w, &h, &c)) {
-                                            large_textures.push_back({entry.path().string(), size, w, h, c, true});
+                std::string path_to_scan = root_dir;
+                uintmax_t threshold = (uintmax_t)size_threshold_kb * 1024;
+
+                scan_future = std::async(std::launch::async, [path_to_scan, threshold]() {
+                    ScanResult res;
+                    try {
+                        if (fs::exists(path_to_scan) && fs::is_directory(path_to_scan)) {
+                            for (const auto& entry : fs::recursive_directory_iterator(path_to_scan)) {
+                                if (entry.is_regular_file()) {
+                                    uintmax_t size = entry.file_size();
+                                    if (size > threshold) {
+                                        std::string ext = entry.path().extension().string();
+                                        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+                                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") {
+                                            int w, h, c;
+                                            if (stbi_info(entry.path().string().c_str(), &w, &h, &c)) {
+                                                res.textures.push_back({entry.path().string(), size, w, h, c, true});
+                                            }
                                         }
                                     }
                                 }
                             }
+                            res.message = "Scan complete. Found " + std::to_string(res.textures.size()) + " files.";
+                        } else {
+                             res.message = "Error: Invalid directory.";
                         }
-                        status_message = "Scan complete. Found " + std::to_string(large_textures.size()) + " files.";
-                    } else {
-                         status_message = "Error: Invalid directory.";
+                    } catch (const fs::filesystem_error& e) {
+                        res.message = std::string("Error: ") + e.what();
                     }
-                } catch (const fs::filesystem_error& e) {
-                    status_message = std::string("Error: ") + e.what();
-                }
-                is_scanning = false;
+                    return res;
+                });
             }
 
             ImGui::Separator();
