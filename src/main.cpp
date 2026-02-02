@@ -94,7 +94,7 @@ int main(int, char**)
     // Application State
     char root_dir[1024] = ".";
     int size_threshold_kb = 1024; // 1MB default
-    float resize_factor = 0.5f;
+    int pot_divisor = 2; // Power of two divisor
     std::vector<TextureEntry> large_textures;
     std::string status_message = "Ready";
     bool is_scanning = false;
@@ -149,7 +149,7 @@ int main(int, char**)
                                     if (size > threshold) {
                                         std::string ext = entry.path().extension().string();
                                         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") {
+                                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".tif" || ext == ".tiff") {
                                             int w, h, c;
                                             if (stbi_info(entry.path().string().c_str(), &w, &h, &c)) {
                                                 res.textures.push_back({entry.path().string(), size, w, h, c, true});
@@ -206,7 +206,11 @@ int main(int, char**)
 
             // Action Section
             ImGui::Text("Resize Options");
-            ImGui::SliderFloat("Resize Factor", &resize_factor, 0.1f, 1.0f, "%.2f");
+            const char* divisors[] = { "2", "4", "8", "16", "32" };
+            static int divisor_idx = 0; // 2
+            if (ImGui::Combo("Resolution Divisor", &divisor_idx, divisors, IM_ARRAYSIZE(divisors))) {
+                pot_divisor = std::stoi(divisors[divisor_idx]);
+            }
             
             if (ImGui::Button("Process Selected Files")) {
                 int processed_count = 0;
@@ -219,15 +223,13 @@ int main(int, char**)
                     int w, h, c;
                     unsigned char* data = stbi_load(tex.path.c_str(), &w, &h, &c, 0);
                     if (data) {
-                        int new_w = (int)(w * resize_factor);
-                        int new_h = (int)(h * resize_factor);
+                        int new_w = w / pot_divisor;
+                        int new_h = h / pot_divisor;
                         if (new_w < 1) new_w = 1;
                         if (new_h < 1) new_h = 1;
 
                         unsigned char* resized_data = (unsigned char*)malloc(new_w * new_h * c);
                         
-                        // Use STB resize (assume sRGB for typical textures)
-                        // stbir_resize_uint8_srgb(const unsigned char *input_pixels, int input_w, int input_h, int input_stride_in_bytes, unsigned char *output_pixels, int output_w, int output_h, int output_stride_in_bytes, int num_channels, int alpha_channel, int flags);
                         stbir_resize_uint8_srgb(data, w, h, 0, resized_data, new_w, new_h, 0, c, -1, 0);
 
                         // Overwrite original file
@@ -243,6 +245,11 @@ int main(int, char**)
                             success = stbi_write_tga(tex.path.c_str(), new_w, new_h, c, resized_data);
                         } else if (ext == ".bmp") {
                             success = stbi_write_bmp(tex.path.c_str(), new_w, new_h, c, resized_data);
+                        } else if (ext == ".tif" || ext == ".tiff") {
+                            // STB does not support TIFF writing. 
+                            // For now, we report an error or skip.
+                            status_message = "Error: TIFF writing not supported yet.";
+                            success = 0;
                         }
 
                         if (success) processed_count++;
